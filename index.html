@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>হাওয়ার গিটার</title>
+<link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#14111f;color:#fff;font-family:'Hind Siliguri',sans-serif;text-align:center}
+canvas{display:block;margin:auto;max-width:100vw;max-height:100dvh;touch-action:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:24px;background:#14111f}
+h1{font-size:2.6rem;margin:0;color:#ffcf5c}
+button{font:700 1.2rem 'Hind Siliguri',sans-serif;padding:12px 28px;border:0;border-radius:40px;background:#ffcf5c;color:#14111f}
+</style>
+</head>
+<body>
+<canvas id="c" width="640" height="480"></canvas>
+<video id="v" playsinline muted hidden></video>
+<div id="start">
+  <h1>হাওয়ার গিটার</h1>
+  <p>উপরের কোনো কর্ডে তর্জনী ছোঁয়ান, তারপর তারগুলোর ওপর দিয়ে হাত ওঠানামা করুন।</p>
+  <button id="b">ক্যামেরা চালু করুন</button>
+  <p id="msg" role="status"></p>
+</div>
+<script type="module">
+const c = document.getElementById('c'), g = c.getContext('2d'), v = document.getElementById('v');
+const b = document.getElementById('b'), msg = document.getElementById('msg');
+// প্রতিটি কর্ডে ৬ তারের কম্পাঙ্ক (০ মানে তারটি বাজবে না)
+const CHORDS = {
+  C:  [0,130.8,164.8,196,261.6,329.6],
+  G:  [98,123.5,146.8,196,246.9,392],
+  Am: [0,110,164.8,220,261.6,329.6],
+  F:  [87.3,130.8,174.6,220,261.6,349.2],
+  Em: [82.4,123.5,164.8,196,246.9,329.6]
+};
+const names = Object.keys(CHORDS);
+let chord = 'C', ac, hands, lastTime = -1, found = [];
+const prev = {}, shake = [0,0,0,0,0,0], cache = {};
+
+// Karplus-Strong পদ্ধতিতে গিটারের তারের শব্দ
+function pluck(i) {
+  const f = CHORDS[chord][i];
+  if (!f || !ac) return;
+  if (!cache[f]) {
+    const sr = ac.sampleRate, n = Math.round(sr / f);
+    const buf = ac.createBuffer(1, sr * 2, sr), d = buf.getChannelData(0);
+    for (let k = 0; k < d.length; k++)
+      d[k] = k < n ? Math.random() * 2 - 1 : 0.498 * (d[k-n] + d[k-n+1]);
+    cache[f] = buf;
+  }
+  const s = ac.createBufferSource(), vol = ac.createGain();
+  s.buffer = cache[f]; vol.gain.value = 0.35;
+  s.connect(vol).connect(ac.destination); s.start();
+  shake[i] = 1;
+}
+
+const stringY = i => c.height * (0.48 + i * 0.075);
+
+// একটি আঙুল বা পয়েন্টার নড়লে তার ও কর্ড পরীক্ষা
+function move(id, x, y) {
+  const p = prev[id];
+  if (y < c.height * 0.18) chord = names[Math.max(0, Math.min(4, Math.floor(x / c.width * 5)))];
+  if (p !== undefined && x > c.width * 0.08 && x < c.width * 0.92)
+    for (let i = 0; i < 6; i++)
+      if ((p - stringY(i)) * (y - stringY(i)) < 0) pluck(i);
+  prev[id] = y;
+}
+
+function draw() {
+  const W = c.width, H = c.height, u = W / 640;
+  if (v.readyState >= 2) {
+    g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(v, 0, 0, W, H); g.restore();
+    if (hands && v.currentTime !== lastTime) {
+      lastTime = v.currentTime;
+      found = hands.detectForVideo(v, performance.now()).landmarks;
+      found.forEach((h, n) => move('hand' + n, (1 - h[8].x) * W, h[8].y * H));
+      for (let n = found.length; n < 2; n++) delete prev['hand' + n];
+    }
+  } else { g.fillStyle = '#14111f'; g.fillRect(0, 0, W, H); }
+
+  names.forEach((name, i) => {
+    g.fillStyle = name === chord ? '#ffcf5c' : '#14111fbb';
+    g.fillRect(i * W/5 + 3, 4, W/5 - 6, H * 0.16);
+    g.fillStyle = name === chord ? '#14111f' : '#fff';
+    g.font = `700 ${Math.max(22, 34*u)}px 'Hind Siliguri'`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(name, (i + .5) * W/5, H * 0.09);
+  });
+
+  for (let i = 0; i < 6; i++) {
+    const y = stringY(i), a = shake[i] * 14 * Math.sin(performance.now() / 12);
+    g.beginPath(); g.moveTo(W * .08, y); g.quadraticCurveTo(W / 2, y + a, W * .92, y);
+    g.lineWidth = 5 - i * .6;
+    g.strokeStyle = shake[i] > .1 ? '#ffcf5c' : '#fff';
+    g.shadowColor = '#c59bff'; g.shadowBlur = 14; g.stroke(); g.shadowBlur = 0;
+    shake[i] *= .93;
+  }
+
+  g.fillStyle = '#7dff9a';
+  found.forEach(h => h.forEach((p, k) => {
+    g.beginPath(); g.arc((1 - p.x) * W, p.y * H, k === 8 ? 9 : 3, 0, 7); g.fill();
+  }));
+  requestAnimationFrame(draw);
+}
+
+// আঙুল বা মাউস দিয়েও বাজানো যায়
+const pointer = e => {
+  const r = c.getBoundingClientRect();
+  move('ptr', (e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height);
+};
+c.onpointerdown = e => { delete prev.ptr; pointer(e); };
+c.onpointermove = e => { if (e.buttons) pointer(e); };
+
+b.onclick = async () => {
+  b.disabled = true;
+  ac ??= new AudioContext(); ac.resume();
+  msg.textContent = 'ক্যামেরা আর হাত চেনার মডেল লোড হচ্ছে…';
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 } });
+    v.srcObject = stream; await v.play();
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const { FilesetResolver, HandLandmarker } = await import(base + '/vision_bundle.mjs');
+    hands = await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(base + '/wasm'), {
+      baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task' },
+      runningMode: 'VIDEO', numHands: 2
+    });
+    document.getElementById('start').remove();
+  } catch (e) {
+    b.disabled = false;
+    msg.textContent = e.name === 'NotAllowedError'
+      ? 'ক্যামেরার অনুমতি পাওয়া যায়নি। ব্রাউজারের সেটিংস থেকে অনুমতি দিয়ে আবার চাপুন।'
+      : 'চালু করা যায়নি। ইন্টারনেট সংযোগ দেখে পেজটি রিলোড করুন। (' + e.message + ')';
+  }
+};
+draw();
+</script>
+</body>
+</html>
